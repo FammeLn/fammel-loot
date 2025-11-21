@@ -1,0 +1,29 @@
+# Файлы сборки
+target/
+project/target/
+project/project/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.bsp/
+
+# Scala
+*.class
+*.log
+
+# SBT
+.cache
+.history
+.lib/
+dist/*
+lib_managed/
+src_managed/
+
+# Docker
+*.env
+
+# OS
+.DS_Store
+Thumbs.db
