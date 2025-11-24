@@ -2,7 +2,7 @@ package com.gacha.services
 
 import com.azure.communication.email.{EmailClient, EmailClientBuilder}
 import com.azure.communication.email.models.{EmailAddress, EmailMessage}
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.{ExecutionContext, Future, blocking}
 import com.typesafe.config.ConfigFactory
 import scala.jdk.CollectionConverters._
 
@@ -39,10 +39,11 @@ class EmailService(implicit ec: ExecutionContext) {
             .setBodyPlainText(bodyPlain)
             .setBodyHtml(bodyHtml)
 
-          val poller = client.beginSend(emailMessage)
-          val result = poller.getFinalResult()
-          
-          println(s"Email sent to $to with MessageId: ${result.getId}")
+          blocking {
+            val poller = client.beginSend(emailMessage)
+            val result = poller.getFinalResult()
+            println(s"Email sent to $to with MessageId: ${result.getId}")
+          }
         } catch {
           case e: Exception =>
             println(s"Failed to send email to $to via Azure: ${e.getMessage}")

@@ -4,6 +4,10 @@ param resourceToken string
 param tags object
 param gachaAppExists bool
 param gachaFrontendExists bool
+@secure()
+param emailConnectionString string = ''
+param emailSenderAddress string = ''
+param customDomainName string = 'fammelloot.me'
 
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2021-12-01-preview' = {
   name: 'log-${resourceToken}'
@@ -32,6 +36,16 @@ resource containerAppEnv 'Microsoft.App/managedEnvironments@2022-10-01' = {
   }
 }
 
+resource managedCert 'Microsoft.App/managedEnvironments/managedCertificates@2022-11-01-preview' existing = {
+  parent: containerAppEnv
+  name: 'mc-cae-7w3c7cmgrp-fammelloot-me-2408'
+}
+
+resource managedCertWww 'Microsoft.App/managedEnvironments/managedCertificates@2022-11-01-preview' existing = {
+  parent: containerAppEnv
+  name: 'mc-cae-7w3c7cmgrp-www-fammelloot-m-4052'
+}
+
 resource containerRegistry 'Microsoft.ContainerRegistry/registries@2022-02-01-preview' = {
   name: 'acr${resourceToken}'
   location: location
@@ -41,6 +55,73 @@ resource containerRegistry 'Microsoft.ContainerRegistry/registries@2022-02-01-pr
   }
   properties: {
     adminUserEnabled: true
+  }
+}
+
+resource communication 'Microsoft.Communication/communicationServices@2023-04-01' = {
+  name: 'comm-${resourceToken}'
+  location: 'global'
+  properties: {
+    dataLocation: 'United States'
+    linkedDomains: [
+      emailDomain.id
+    ]
+  }
+}
+
+resource email 'Microsoft.Communication/emailServices@2023-04-01' = {
+  name: 'email-${resourceToken}'
+  location: 'global'
+  properties: {
+    dataLocation: 'United States'
+  }
+}
+
+resource emailDomain 'Microsoft.Communication/emailServices/domains@2023-04-01' = {
+  parent: email
+  name: 'AzureManagedDomain'
+  location: 'global'
+  properties: {
+    domainManagement: 'AzureManaged'
+    userEngagementTracking: 'Disabled'
+  }
+}
+
+// Storage Account for Persistence
+resource storage 'Microsoft.Storage/storageAccounts@2021-09-01' = {
+  name: 'st${resourceToken}'
+  location: location
+  tags: tags
+  sku: {
+    name: 'Standard_LRS'
+  }
+  kind: 'StorageV2'
+}
+
+resource fileService 'Microsoft.Storage/storageAccounts/fileServices@2021-09-01' = {
+  parent: storage
+  name: 'default'
+}
+
+resource fileShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2021-09-01' = {
+  parent: fileService
+  name: 'postgres-data'
+  properties: {
+    shareQuota: 1
+  }
+}
+
+// Link Storage to Container App Environment
+resource containerAppEnvStorage 'Microsoft.App/managedEnvironments/storages@2022-10-01' = {
+  parent: containerAppEnv
+  name: 'postgres-storage'
+  properties: {
+    azureFile: {
+      accountName: storage.name
+      shareName: fileShare.name
+      accessMode: 'ReadWrite'
+      accountKey: storage.listKeys().keys[0].value
+    }
   }
 }
 
@@ -73,19 +154,36 @@ resource postgres 'Microsoft.App/containerApps@2022-10-01' = {
             { name: 'POSTGRES_DB', value: 'gacha_db' }
             { name: 'POSTGRES_USER', value: 'gacha_user' }
             { name: 'POSTGRES_PASSWORD', secretRef: 'db-password' }
+            { name: 'PGDATA', value: '/var/lib/postgresql/data/pgdata' }
           ]
           resources: {
             cpu: json('0.5')
             memory: '1.0Gi'
           }
+          volumeMounts: [
+            {
+              volumeName: 'postgres-data'
+              mountPath: '/var/lib/postgresql/data'
+            }
+          ]
         }
       ]
       scale: {
         minReplicas: 1
         maxReplicas: 1
       }
+      volumes: [
+        {
+          name: 'postgres-data'
+          storageName: 'postgres-storage'
+          storageType: 'AzureFile'
+        }
+      ]
     }
   }
+  dependsOn: [
+    containerAppEnvStorage
+  ]
 }
 
 // Redis Container App
@@ -146,6 +244,10 @@ resource gachaApp 'Microsoft.App/containerApps@2022-10-01' = {
           name: 'acr-password'
           value: containerRegistry.listCredentials().passwords[0].value
         }
+        {
+          name: 'email-connection-string'
+          value: empty(emailConnectionString) ? communication.listKeys().primaryConnectionString : emailConnectionString
+        }
       ]
     }
     template: {
@@ -159,6 +261,8 @@ resource gachaApp 'Microsoft.App/containerApps@2022-10-01' = {
             { name: 'DATABASE_PASSWORD', value: 'gacha_password' }
             { name: 'REDIS_HOST', value: 'gacha-redis' }
             { name: 'REDIS_PORT', value: '6379' }
+            { name: 'AZURE_COMMUNICATION_CONNECTION_STRING', secretRef: 'email-connection-string' }
+            { name: 'EMAIL_SENDER_ADDRESS', value: emailSenderAddress }
           ]
           resources: {
             cpu: json('0.5')
@@ -186,6 +290,18 @@ resource gachaFrontend 'Microsoft.App/containerApps@2022-10-01' = {
         external: true
         targetPort: 80
         transport: 'http'
+        customDomains: [
+          {
+            name: customDomainName
+            bindingType: 'SniEnabled'
+            certificateId: managedCert.id
+          }
+          {
+            name: 'www.${customDomainName}'
+            bindingType: 'SniEnabled'
+            certificateId: managedCertWww.id
+          }
+        ]
       }
       registries: [
         {
@@ -222,3 +338,6 @@ resource gachaFrontend 'Microsoft.App/containerApps@2022-10-01' = {
 
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = containerRegistry.properties.loginServer
 output AZURE_CONTAINER_REGISTRY_NAME string = containerRegistry.name
+output AZURE_COMMUNICATION_SERVICE_NAME string = communication.name
+output AZURE_EMAIL_SERVICE_NAME string = email.name
+output AZURE_EMAIL_DOMAIN_NAME string = emailDomain.name

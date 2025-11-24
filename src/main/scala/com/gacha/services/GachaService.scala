@@ -47,16 +47,15 @@ class GachaService(
   
   /**
    * Выполняет несколько pulls (1 или 10)
+   * Возвращает список пар (Предмет, Pity после этого предмета)
    */
-  def performMultiplePulls(count: Int, initialPityCounter: Int): (List[Item], Int) = {
+  def performMultiplePulls(count: Int, initialPityCounter: Int): List[(Item, Int)] = {
     var currentPity = initialPityCounter
-    val results = (1 to count).map { _ =>
+    (1 to count).map { _ =>
       val (item, newPity, _) = performSinglePull(currentPity)
       currentPity = newPity
-      item
+      (item, newPity)
     }.toList
-    
-    (results, currentPity)
   }
   
   /**

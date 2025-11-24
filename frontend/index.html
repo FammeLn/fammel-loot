@@ -3,17 +3,37 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Gacha Simulator - Крути свою удачу!</title>
+    <title>Gacha Simulator v1.2 - Крути свою удачу!</title>
+    <link rel="icon" type="image/png" href="camel.png">
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <div class="container">
+    <!-- Intro Page -->
+    <div id="intro-page" class="landing-container">
+        <div class="landing-content">
+            <h1 class="landing-title">Gacha Simulator</h1>
+            <p class="landing-subtitle">Испытай свою удачу, собери коллекцию легендарных героев и стань лучшим игроком!</p>
+            
+            <div class="auth-box">
+                <div id="intro-buttons">
+                    <button class="btn-primary" onclick="showAuthModal('login')">Войти</button>
+                    <button class="btn-secondary" onclick="showAuthModal('register')">Регистрация</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container hidden" id="app-container">
         <!-- Header -->
         <header class="header">
             <h1>🎲 Gacha Simulator</h1>
             <div class="user-info" id="userInfo">
                 <span id="username">Загрузка...</span>
                 <span id="roleBadge" class="role-badge hidden" style="background: #ff4757; color: white; padding: 2px 6px; border-radius: 4px; font-size: 0.8em; margin-right: 5px;">ADMIN</span>
+                <div class="level-info" style="margin-right: 15px; font-size: 0.9em;">
+                    <span id="userLevel">Lvl 1</span>
+                    <span id="userXp" style="color: #aaa;">(0/1000)</span>
+                </div>
                 <div class="currency">
                     <span class="currency-icon">💎</span>
                     <span id="currencyAmount">0</span>
@@ -28,13 +48,21 @@
             <button class="nav-tab active" data-tab="gacha">Gacha</button>
             <button class="nav-tab" data-tab="collection">Коллекция</button>
             <button class="nav-tab" data-tab="stats">Статистика</button>
-            <button class="nav-tab" data-tab="game">Мини-игра</button>
+            <button class="nav-tab" data-tab="leaderboard">Топ Игроков</button>
+            <button class="nav-tab" data-tab="flappy">Flappy Bird</button>
+            <button class="nav-tab" data-tab="snake">Snake</button>
             <button class="nav-tab hidden" id="adminTabBtn" data-tab="admin">Админка</button>
         </nav>
 
         <!-- Admin Tab -->
         <div class="tab-content" id="admin-tab">
             <h2>🛠️ Панель Администратора</h2>
+            
+            <div class="danger-zone">
+                <h3>🔥 Глобальные действия</h3>
+                <button id="adminClearLeaderboardBtn" class="btn-danger">Очистить таблицу лидеров</button>
+            </div>
+
             <div class="admin-actions">
                 <button id="refreshUsersBtn" class="btn-secondary">Обновить список</button>
             </div>
@@ -56,11 +84,32 @@
             </div>
         </div>
 
-        <!-- Game Tab -->
-        <div class="tab-content" id="game-tab">
-            <div class="game-container" style="text-align: center; padding: 20px;">
+        <!-- Leaderboard Tab -->
+        <div class="tab-content" id="leaderboard-tab">
+            <h2>🏆 Топ Игроков по Уровню</h2>
+            <div class="leaderboards-section">
+                <button class="btn-secondary" onclick="loadLeaderboard('level')">Обновить</button>
+                <div id="levelLeaderboardContainer" style="max-width: 600px; margin: 10px auto;">
+                    <table class="users-table">
+                        <thead>
+                            <tr>
+                                <th>Rank</th>
+                                <th>Player</th>
+                                <th>Level</th>
+                                <th>Last Active</th>
+                            </tr>
+                        </thead>
+                        <tbody id="levelLeaderboardBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Flappy Bird Tab -->
+        <div class="tab-content" id="flappy-tab">
+            <div class="game-wrapper">
                 <h2>🐦 Flappy Gems</h2>
-                <p>Летай через трубы и зарабатывай алмазы! (1 очко = 10 алмазов)</p>
+                <p>Летай через трубы! (1 очко = 10 алмазов + 5 XP)</p>
                 
                 <div style="position: relative; display: inline-block; margin: 20px 0;">
                     <canvas id="flappy-canvas" width="400" height="500" style="border: 4px solid #333; border-radius: 8px; background: #70c5ce;"></canvas>
@@ -72,6 +121,68 @@
                 
                 <div class="game-controls">
                     <p>Управление: Клик мышкой или Пробел</p>
+                </div>
+
+                <div class="leaderboards-section" style="margin-top: 20px;">
+                    <h3>🏆 Таблица Лидеров (Flappy Bird)</h3>
+                    <button class="btn-secondary" onclick="loadLeaderboard('flappy')">Обновить</button>
+                    <div id="flappyLeaderboardContainer" style="max-width: 600px; margin: 10px auto;">
+                        <table class="users-table">
+                            <thead>
+                                <tr>
+                                    <th>Rank</th>
+                                    <th>Player</th>
+                                    <th>Score</th>
+                                    <th>Date</th>
+                                </tr>
+                            </thead>
+                            <tbody id="flappyLeaderboardBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Snake Tab -->
+        <div class="tab-content" id="snake-tab">
+            <div class="game-wrapper">
+                <h2>🐍 Snake</h2>
+                <p>Собирай еду! (1 очко = 5 алмазов + 10 XP)</p>
+                
+                <div style="position: relative; display: inline-block; margin: 20px 0;">
+                    <canvas id="snakeCanvas" width="400" height="400" style="border: 4px solid #333; border-radius: 8px; background: #f0f0f0;"></canvas>
+                    <div style="position: absolute; top: 10px; left: 10px; color: #333; font-weight: bold;">Score: <span id="snakeScore">0</span></div>
+                    <button id="startSnakeBtn" class="btn-primary" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);">Старт</button>
+                </div>
+                
+                <div class="game-controls">
+                    <p>Управление: Стрелки (ПК) или Кнопки (Телефон)</p>
+                </div>
+
+                <!-- Mobile Controls for Snake -->
+                <div class="mobile-controls">
+                    <button class="control-btn up" id="snakeUp">⬆️</button>
+                    <button class="control-btn left" id="snakeLeft">⬅️</button>
+                    <button class="control-btn down" id="snakeDown">⬇️</button>
+                    <button class="control-btn right" id="snakeRight">➡️</button>
+                </div>
+
+                <div class="leaderboards-section" style="margin-top: 20px;">
+                    <h3>🏆 Таблица Лидеров (Snake)</h3>
+                    <button class="btn-secondary" onclick="loadLeaderboard('snake')">Обновить</button>
+                    <div id="snakeLeaderboardContainer" style="max-width: 600px; margin: 10px auto;">
+                        <table class="users-table">
+                            <thead>
+                                <tr>
+                                    <th>Rank</th>
+                                    <th>Player</th>
+                                    <th>Score</th>
+                                    <th>Date</th>
+                                </tr>
+                            </thead>
+                            <tbody id="snakeLeaderboardBody"></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>
@@ -164,11 +275,13 @@
             </div>
         </div>
     </div>
+    </div> <!-- End of app-container -->
 
     <!-- Login Modal -->
-    <div class="modal" id="loginModal">
+    <div class="modal hidden" id="loginModal">
         <div class="modal-content">
             <h2 id="modalTitle">Регистрация</h2>
+            <button class="close-results" style="position: absolute; top: 20px; right: 20px; width: auto; padding: 5px 10px; background: transparent; color: var(--text-secondary);" onclick="closeAuthModal()">✕</button>
             
             <!-- Registration Form -->
             <form id="registerForm">
@@ -222,6 +335,12 @@
                 </div>
             </div>
 
+            <div class="admin-section" style="margin-top: 20px; border-top: 1px solid #eee; padding-top: 15px;">
+                <h3 style="color: #ff4757;">⚠️ Опасная зона</h3>
+                <button id="adminResetUserBtn" class="btn-danger" style="width: 100%;">СБРОСИТЬ ПРОГРЕСС ПОЛЬЗОВАТЕЛЯ</button>
+                <p style="font-size: 0.8em; color: #666; margin-top: 5px;">Сбрасывает валюту, уровень, удаляет коллекцию и историю.</p>
+            </div>
+
             <button class="close-results" onclick="document.getElementById('adminModal').classList.add('hidden')">Закрыть</button>
         </div>
     </div>
@@ -229,7 +348,8 @@
     <!-- Notification Toast -->
     <div class="toast hidden" id="toast"></div>
 
-    <script src="game.js?v=1.1"></script>
-    <script src="app.js?v=1.1"></script>
+    <script src="game.js?v=1.2"></script>
+    <script src="snake.js?v=1.2"></script>
+    <script src="app.js?v=1.2"></script>
 </body>
 </html>

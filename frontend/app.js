@@ -1,6 +1,6 @@
 const API_URL = 'https://fammelloot.me/api';
 // Версия приложения для сброса кэша
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 
 // Принудительная очистка старых данных при обновлении версии
 if (localStorage.getItem('gachaAppVersion') !== APP_VERSION) {
@@ -32,6 +32,44 @@ document.addEventListener('DOMContentLoaded', () => {
     flappyGame = new FlappyGame('flappy-canvas', handleGameOver);
 });
 
+function showApp() {
+    document.getElementById('intro-page').classList.add('hidden');
+    document.getElementById('app-container').classList.remove('hidden');
+    document.getElementById('loginModal').classList.add('hidden');
+}
+
+function showIntro() {
+    document.getElementById('intro-page').classList.remove('hidden');
+    document.getElementById('app-container').classList.add('hidden');
+    document.getElementById('loginModal').classList.add('hidden');
+}
+
+window.showAuthModal = function(mode) {
+    const modal = document.getElementById('loginModal');
+    const registerForm = document.getElementById('registerForm');
+    const loginForm = document.getElementById('loginForm');
+    const modalTitle = document.getElementById('modalTitle');
+    const toggleBtn = document.getElementById('toggleAuthBtn');
+    
+    modal.classList.remove('hidden');
+    
+    if (mode === 'login') {
+        registerForm.classList.add('hidden');
+        loginForm.classList.remove('hidden');
+        modalTitle.textContent = 'Вход';
+        toggleBtn.textContent = 'Создать аккаунт';
+    } else {
+        registerForm.classList.remove('hidden');
+        loginForm.classList.add('hidden');
+        modalTitle.textContent = 'Регистрация';
+        toggleBtn.textContent = 'У меня уже есть аккаунт';
+    }
+}
+
+window.closeAuthModal = function() {
+    document.getElementById('loginModal').classList.add('hidden');
+}
+
 function setupEventListeners() {
     // Auth
     document.getElementById('registerForm').addEventListener('submit', handleRegister);
@@ -59,6 +97,8 @@ function setupEventListeners() {
     document.getElementById('adminAddCurrencyBtn').addEventListener('click', () => adminModifyCurrency('add'));
     document.getElementById('adminSetCurrencyBtn').addEventListener('click', () => adminModifyCurrency('set'));
     document.getElementById('adminAddItemBtn').addEventListener('click', adminAddItem);
+    document.getElementById('adminResetUserBtn').addEventListener('click', adminResetUser);
+    document.getElementById('adminClearLeaderboardBtn').addEventListener('click', adminClearLeaderboard);
     
     // Collection filters
     document.querySelectorAll('.filter-btn').forEach(btn => {
@@ -70,8 +110,10 @@ function checkExistingUser() {
     const savedUserId = localStorage.getItem('gachaUserId');
     if (savedUserId) {
         currentUserId = parseInt(savedUserId);
-        document.getElementById('loginModal').classList.add('hidden');
+        showApp();
         loadUserData();
+    } else {
+        showIntro();
     }
 }
 
@@ -157,8 +199,19 @@ async function handleLogin(e) {
 function loginUser(userData) {
     currentUserId = userData.id;
     localStorage.setItem('gachaUserId', currentUserId);
-    document.getElementById('loginModal').classList.add('hidden');
+    if (userData.token) {
+        localStorage.setItem('gachaToken', userData.token);
+    }
+    showApp();
     loadUserData();
+}
+
+function getAuthHeaders() {
+    const token = localStorage.getItem('gachaToken');
+    return {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+    };
 }
 
 function toggleAuthMode() {
@@ -216,6 +269,11 @@ async function loadUserData() {
         
         document.getElementById('username').textContent = data.username;
         document.getElementById('currencyAmount').textContent = data.currency;
+        
+        // Level Info
+        document.getElementById('userLevel').textContent = `Lvl ${data.level}`;
+        document.getElementById('userXp').textContent = `(${data.xp}/${data.nextLevelXp})`;
+        
         currentCurrency = data.currency;
         
         // Role handling
@@ -242,8 +300,9 @@ async function loadUserData() {
 
 function handleSessionExpired() {
     localStorage.removeItem('gachaUserId');
+    localStorage.removeItem('gachaToken');
     currentUserId = null;
-    document.getElementById('loginModal').classList.remove('hidden');
+    showIntro();
     showToast('Сессия истекла. Пожалуйста, войдите снова.', 'info');
 }
 
@@ -263,17 +322,14 @@ function startGame() {
 
 async function handleGameOver(score) {
     document.getElementById('game-overlay').classList.remove('hidden');
-    document.getElementById('game-message').innerHTML = `Игра окончена!<br>Счет: ${score}<br>Награда: ${score * 10} 💎`;
+    document.getElementById('game-message').innerHTML = `Игра окончена!<br>Счет: ${score}`;
     document.getElementById('start-game-btn').textContent = 'Играть снова';
     
     if (score > 0) {
         try {
             const response = await fetch(`${API_URL}/games/flappy/reward`, {
                 method: 'POST',
-                headers: { 
-                    'Content-Type': 'application/json',
-                    'X-User-Id': currentUserId.toString()
-                },
+                headers: getAuthHeaders(),
                 body: JSON.stringify({ score: score })
             });
             
@@ -282,7 +338,14 @@ async function handleGameOver(score) {
                 currentCurrency = data.currency;
                 document.getElementById('currencyAmount').textContent = currentCurrency;
                 updatePullButtons();
-                showToast(`Получено ${data.reward} алмазов!`, 'success');
+                
+                let msg = `Получено ${data.reward} алмазов и ${data.xp} XP!`;
+                if (data.leveledUp) msg += " LEVEL UP!";
+                showToast(msg, 'success');
+                
+                // Update UI
+                loadUserData();
+                loadLeaderboard('flappy');
             }
         } catch (error) {
             console.error('Error claiming reward:', error);
@@ -300,7 +363,7 @@ async function performPull(count) {
     try {
         const response = await fetch(`${API_URL}/gacha/pull`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getAuthHeaders(),
             body: JSON.stringify({
                 userId: currentUserId,
                 count: count,
@@ -313,6 +376,16 @@ async function performPull(count) {
         currentCurrency = data.remainingCurrency;
         currentPityCounter = data.currentPityCounter;
         
+        // Update Level Info
+        if (data.level) {
+            document.getElementById('userLevel').textContent = `Lvl ${data.level}`;
+            document.getElementById('userXp').textContent = `(${data.xp}/${data.level * 1000})`;
+        }
+
+        if (data.leveledUp) {
+            showToast('🎉 LEVEL UP! Вы достигли уровня ' + data.level, 'success');
+        }
+
         document.getElementById('currencyAmount').textContent = currentCurrency;
         updatePityDisplay();
         updatePullButtons();
@@ -384,7 +457,7 @@ function switchTab(tabName) {
     document.getElementById(`${tabName}-tab`).classList.add('active');
     
     // Stop game if switching away
-    if (tabName !== 'game' && flappyGame) {
+    if (tabName !== 'flappy' && flappyGame) {
         flappyGame.stop();
         document.getElementById('game-overlay').classList.remove('hidden');
         document.getElementById('game-message').textContent = 'Пауза';
@@ -397,6 +470,12 @@ function switchTab(tabName) {
         loadStats();
     } else if (tabName === 'admin') {
         loadAllUsers();
+    } else if (tabName === 'flappy') {
+        loadLeaderboard('flappy');
+    } else if (tabName === 'snake') {
+        loadLeaderboard('snake');
+    } else if (tabName === 'leaderboard') {
+        loadLeaderboard('level');
     }
 }
 
@@ -527,6 +606,53 @@ async function loadStats() {
     }
 }
 
+async function loadLeaderboard(gameType) {
+    try {
+        const response = await fetch(`${API_URL}/games/leaderboard/${gameType}`);
+        if (!response.ok) throw new Error('Failed to load leaderboard');
+        
+        const data = await response.json();
+        // Determine which table body to update
+        let tbodyId;
+        if (gameType === 'flappy') tbodyId = 'flappyLeaderboardBody';
+        else if (gameType === 'snake') tbodyId = 'snakeLeaderboardBody';
+        else if (gameType === 'level') tbodyId = 'levelLeaderboardBody';
+        
+        const tbody = document.getElementById(tbodyId);
+        
+        if (!tbody) return; // Safety check
+        
+        tbody.innerHTML = '';
+        
+        if (data.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">Пока нет рекордов</td></tr>';
+            return;
+        }
+        
+        data.forEach((entry, index) => {
+            const tr = document.createElement('tr');
+            const date = new Date(entry.date).toLocaleDateString();
+            
+            // For level leaderboard, score is the level
+            const scoreLabel = gameType === 'level' ? `Lvl ${entry.score}` : entry.score;
+            
+            tr.innerHTML = `
+                <td>#${index + 1}</td>
+                <td>${entry.username}</td>
+                <td>${scoreLabel}</td>
+                <td>${date}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    } catch (error) {
+        console.error('Error loading leaderboard:', error);
+    }
+}
+
+// Make it global
+window.loadLeaderboard = loadLeaderboard;
+window.updateUserInfo = loadUserData;
+
 function showToast(message, type = 'info') {
     const toast = document.getElementById('toast');
     toast.textContent = message;
@@ -542,7 +668,7 @@ async function addCurrency() {
     try {
         const response = await fetch(`${API_URL}/users/${currentUserId}/currency/add`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getAuthHeaders(),
             body: JSON.stringify({ amount: 1000 })
         });
         
@@ -567,8 +693,9 @@ async function addCurrency() {
 
 function handleLogout() {
     localStorage.removeItem('gachaUserId');
+    localStorage.removeItem('gachaToken');
     currentUserId = null;
-    location.reload();
+    showIntro();
 }
 
 // Admin Functions
@@ -578,7 +705,7 @@ async function loadAllUsers() {
     try {
         const response = await fetch(`${API_URL}/admin/users`, {
             headers: {
-                'X-User-Id': currentUserId.toString()
+                'Authorization': `Bearer ${localStorage.getItem('gachaToken')}`
             }
         });
         
@@ -635,10 +762,7 @@ async function toggleUserRole(targetUserId, newRole) {
     try {
         const response = await fetch(`${API_URL}/admin/users/${targetUserId}/role`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-User-Id': currentUserId.toString()
-            },
+            headers: getAuthHeaders(),
             body: JSON.stringify({ role: newRole })
         });
         
@@ -670,10 +794,7 @@ async function adminModifyCurrency(action) {
     try {
         const response = await fetch(`${API_URL}/admin/users/${adminTargetUserId}/${endpoint}`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-User-Id': currentUserId.toString()
-            },
+            headers: getAuthHeaders(),
             body: JSON.stringify({ amount })
         });
         
@@ -697,10 +818,7 @@ async function adminAddItem() {
     try {
         const response = await fetch(`${API_URL}/admin/users/${adminTargetUserId}/inventory`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-User-Id': currentUserId.toString()
-            },
+            headers: getAuthHeaders(),
             body: JSON.stringify({ itemId, quantity })
         });
         
@@ -711,5 +829,46 @@ async function adminAddItem() {
         }
     } catch (error) {
         showToast('Ошибка выдачи предмета', 'error');
+    }
+}
+
+async function adminResetUser() {
+    if (!adminTargetUserId) return;
+    if (!confirm(`ВЫ УВЕРЕНЫ? Это действие необратимо удалит весь прогресс пользователя ID ${adminTargetUserId}!`)) return;
+    
+    try {
+        const response = await fetch(`${API_URL}/admin/users/${adminTargetUserId}/reset`, {
+            method: 'POST',
+            headers: getAuthHeaders()
+        });
+        
+        if (response.ok) {
+            showToast('Пользователь сброшен', 'success');
+            document.getElementById('adminModal').classList.add('hidden');
+            loadAllUsers();
+        } else {
+            throw new Error('Failed to reset user');
+        }
+    } catch (error) {
+        showToast('Ошибка сброса пользователя', 'error');
+    }
+}
+
+async function adminClearLeaderboard() {
+    if (!confirm('Вы уверены, что хотите очистить ВСЮ таблицу лидеров?')) return;
+    
+    try {
+        const response = await fetch(`${API_URL}/admin/leaderboard/clear`, {
+            method: 'POST',
+            headers: getAuthHeaders()
+        });
+        
+        if (response.ok) {
+            showToast('Таблица лидеров очищена', 'success');
+        } else {
+            throw new Error('Failed to clear leaderboard');
+        }
+    } catch (error) {
+        showToast('Ошибка очистки таблицы', 'error');
     }
 }

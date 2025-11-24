@@ -24,7 +24,10 @@ case class UserResponse(
   username: String,
   email: String,
   role: String,
-  currency: Long
+  currency: Long,
+  level: Int,
+  xp: Long,
+  nextLevelXp: Long
 )
 
 // DTO для награды за игру
@@ -43,7 +46,10 @@ case class PullRequest(
 case class PullResponse(
   results: List[PullResult],
   remainingCurrency: Long,
-  currentPityCounter: Int
+  currentPityCounter: Int,
+  level: Int = 1,
+  xp: Long = 0,
+  leveledUp: Boolean = false
 )
 
 // DTO для статистики

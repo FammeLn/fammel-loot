@@ -9,6 +9,13 @@ param environmentName string
 @description('Primary location for all resources')
 param location string
 
+@secure()
+@description('Azure Communication Services Connection String')
+param emailConnectionString string = ''
+
+@description('Email Sender Address')
+param emailSenderAddress string = ''
+
 param gachaAppExists bool = false
 param gachaFrontendExists bool = false
 
@@ -32,9 +39,14 @@ module resources './resources.bicep' = {
     tags: tags
     gachaAppExists: gachaAppExists
     gachaFrontendExists: gachaFrontendExists
+    emailConnectionString: emailConnectionString
+    emailSenderAddress: emailSenderAddress
   }
 }
 
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = resources.outputs.AZURE_CONTAINER_REGISTRY_ENDPOINT
 output AZURE_CONTAINER_REGISTRY_NAME string = resources.outputs.AZURE_CONTAINER_REGISTRY_NAME
 output AZURE_RESOURCE_GROUP string = rg.name
+output AZURE_COMMUNICATION_SERVICE_NAME string = resources.outputs.AZURE_COMMUNICATION_SERVICE_NAME
+output AZURE_EMAIL_SERVICE_NAME string = resources.outputs.AZURE_EMAIL_SERVICE_NAME
+output AZURE_EMAIL_DOMAIN_NAME string = resources.outputs.AZURE_EMAIL_DOMAIN_NAME

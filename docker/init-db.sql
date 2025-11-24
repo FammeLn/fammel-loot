@@ -5,9 +5,23 @@ CREATE TABLE IF NOT EXISTS users (
     id BIGSERIAL PRIMARY KEY,
     username VARCHAR(50) UNIQUE NOT NULL,
     email VARCHAR(100) UNIQUE NOT NULL,
-    currency BIGINT DEFAULT 1600, -- Начальная валюта для 10-pull
+    password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(20) DEFAULT 'USER',
+    currency BIGINT DEFAULT 1600,
+    level INT DEFAULT 1,
+    xp BIGINT DEFAULT 0,
+    is_verified BOOLEAN DEFAULT false,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     last_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Таблица рекордов игр
+CREATE TABLE IF NOT EXISTS game_scores (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+    game_type VARCHAR(50) NOT NULL,
+    score INT NOT NULL,
+    played_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Таблица предметов в игре

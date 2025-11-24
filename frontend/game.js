@@ -12,6 +12,11 @@ class FlappyGame {
             this.jump();
         });
         
+        this.canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault(); // Prevent scrolling
+            this.jump();
+        }, { passive: false });
+        
         // Global key listener
         this.handleKeyDown = (e) => {
             if (e.code === 'Space' && this.isPlaying) {

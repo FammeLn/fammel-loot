@@ -1,7 +1,7 @@
 package com.gacha.routes
 
 import akka.http.scaladsl.server.Directives._
-import akka.http.scaladsl.server.Route
+import akka.http.scaladsl.server.{Route, Directive, Directive1}
 import akka.http.scaladsl.model.StatusCodes
 import de.heikoseeberger.akkahttpcirce.FailFastCirceSupport._
 import io.circe.generic.auto._
@@ -40,6 +40,32 @@ class GachaRoutes(
   import akka.http.scaladsl.model.HttpMethods._
   import akka.http.scaladsl.model.headers._
   
+  // Helper directive for authentication
+  private def authenticated: Directive1[User] = {
+    optionalHeaderValueByName("Authorization").flatMap {
+      case Some(token) if token.startsWith("Bearer ") =>
+        val actualToken = token.stripPrefix("Bearer ")
+        onSuccess(userService.authenticate(actualToken)).flatMap {
+          case Some(user) => provide(user)
+          case None => Directive { _ => complete(StatusCodes.Unauthorized, ErrorResponse("unauthorized", "Invalid token")) }
+        }
+      case _ => Directive { _ => complete(StatusCodes.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header")) }
+    }
+  }
+
+  // Helper directive for lightweight authentication (returns only UserId)
+  private def authenticatedId: Directive1[Long] = {
+    optionalHeaderValueByName("Authorization").flatMap {
+      case Some(token) if token.startsWith("Bearer ") =>
+        val actualToken = token.stripPrefix("Bearer ")
+        userService.getUserIdFromToken(actualToken) match {
+          case Some(userId) => provide(userId)
+          case None => Directive { _ => complete(StatusCodes.Unauthorized, ErrorResponse("unauthorized", "Invalid token")) }
+        }
+      case _ => Directive { _ => complete(StatusCodes.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header")) }
+    }
+  }
+  
   val routes: Route = {
     pathPrefix("api") {
       userRoutes ~ adminRoutes ~ gachaRoutes ~ collectionRoutes ~ statsRoutes ~ gameRoutes
@@ -50,68 +76,83 @@ class GachaRoutes(
    * Маршруты для администратора
    */
   private def adminRoutes: Route = pathPrefix("admin") {
-    // Middleware для проверки прав админа (упрощенно через заголовок X-User-Id)
-    headerValueByName("X-User-Id") { adminIdStr =>
-      val adminId = adminIdStr.toLong
-      onSuccess(userService.getUser(adminId)) {
-        case Some(admin) if admin.role == UserRole.ADMIN =>
-          // GET /api/admin/users - список всех пользователей
-          path("users") {
-            get {
-              onSuccess(userService.getAllUsers()) { users =>
-                complete(users.map(u => UserResponse(
-                  id = u.id,
-                  username = u.username,
-                  email = u.email,
-                  role = u.role.toString,
-                  currency = u.currency
-                )))
-              }
+    authenticated { admin =>
+      authorize(admin.role == UserRole.ADMIN) {
+        // GET /api/admin/users - список всех пользователей
+        path("users") {
+          get {
+            onSuccess(userService.getAllUsers()) { users =>
+              complete(users.map(u => UserResponse(
+                id = u.id,
+                username = u.username,
+                email = u.email,
+                role = u.role.toString,
+                currency = u.currency,
+                level = u.level,
+                xp = u.xp,
+                nextLevelXp = u.level * 1000L
+              )))
             }
-          } ~
-          // POST /api/admin/users/{id}/role - изменить роль
-          path("users" / LongNumber / "role") { targetUserId =>
-            post {
-              entity(as[UpdateRoleRequest]) { request =>
-                val newRole = if (request.role == "ADMIN") UserRole.ADMIN else UserRole.USER
-                onSuccess(userService.updateUserRole(targetUserId, newRole)) { success =>
-                  if (success) complete(StatusCodes.OK, Json.obj("status" -> Json.fromString("updated")))
-                  else complete(StatusCodes.NotFound, ErrorResponse("not_found", "User not found"))
-                }
-              }
-            }
-          } ~
-          // POST /api/admin/users/{id}/currency - добавить валюту любому пользователю
-          path("users" / LongNumber / "currency") { targetUserId =>
-            post {
-              entity(as[AddCurrencyRequest]) { request =>
-                onSuccess(userService.addCurrency(targetUserId, request.amount)) { newBalance =>
-                  complete(Json.obj("currency" -> Json.fromLong(newBalance)))
-                }
-              }
-            }
-          } ~
-          // POST /api/admin/users/{id}/currency/set - установить валюту
-          path("users" / LongNumber / "currency" / "set") { targetUserId =>
-            post {
-              entity(as[SetCurrencyRequest]) { request =>
-                onSuccess(userService.setUserCurrency(targetUserId, request.amount)) { newBalance =>
-                  complete(Json.obj("currency" -> Json.fromLong(newBalance)))
-                }
-              }
-            }
-          } ~
-          // POST /api/admin/users/{id}/inventory - изменить инвентарь
-          path("users" / LongNumber / "inventory") { targetUserId =>
-            post {
-              entity(as[UpdateInventoryRequest]) { request =>
-                onSuccess(userService.updateInventory(targetUserId, request.itemId, request.quantity)) { success =>
-                  complete(Json.obj("status" -> Json.fromString("updated")))
-                }
+          }
+        } ~
+        // POST /api/admin/users/{id}/role - изменить роль
+        path("users" / LongNumber / "role") { targetUserId =>
+          post {
+            entity(as[UpdateRoleRequest]) { request =>
+              val newRole = if (request.role == "ADMIN") UserRole.ADMIN else UserRole.USER
+              onSuccess(userService.updateUserRole(targetUserId, newRole)) { success =>
+                if (success) complete(StatusCodes.OK, Json.obj("status" -> Json.fromString("updated")))
+                else complete(StatusCodes.NotFound, ErrorResponse("not_found", "User not found"))
               }
             }
           }
-        case _ => complete(StatusCodes.Forbidden, ErrorResponse("forbidden", "Admin access required"))
+        } ~
+        // POST /api/admin/users/{id}/currency - добавить валюту любому пользователю
+        path("users" / LongNumber / "currency") { targetUserId =>
+          post {
+            entity(as[AddCurrencyRequest]) { request =>
+              onSuccess(userService.addCurrency(targetUserId, request.amount)) { newBalance =>
+                complete(Json.obj("currency" -> Json.fromLong(newBalance)))
+              }
+            }
+          }
+        } ~
+        // POST /api/admin/users/{id}/currency/set - установить валюту
+        path("users" / LongNumber / "currency" / "set") { targetUserId =>
+          post {
+            entity(as[SetCurrencyRequest]) { request =>
+              onSuccess(userService.setUserCurrency(targetUserId, request.amount)) { newBalance =>
+                complete(Json.obj("currency" -> Json.fromLong(newBalance)))
+              }
+            }
+          }
+        } ~
+        // POST /api/admin/users/{id}/inventory - изменить инвентарь
+        path("users" / LongNumber / "inventory") { targetUserId =>
+          post {
+            entity(as[UpdateInventoryRequest]) { request =>
+              onSuccess(userService.updateInventory(targetUserId, request.itemId, request.quantity)) { success =>
+                complete(Json.obj("status" -> Json.fromString("updated")))
+              }
+            }
+          }
+        } ~
+        // POST /api/admin/users/{id}/reset - сброс статистики пользователя
+        path("users" / LongNumber / "reset") { targetUserId =>
+          post {
+            onSuccess(userService.resetUser(targetUserId)) { success =>
+              complete(Json.obj("status" -> Json.fromString("reset_completed")))
+            }
+          }
+        } ~
+        // POST /api/admin/leaderboard/clear - очистка таблицы лидеров
+        path("leaderboard" / "clear") {
+          post {
+            onSuccess(userService.clearLeaderboard()) { success =>
+              complete(Json.obj("status" -> Json.fromString("leaderboard_cleared")))
+            }
+          }
+        }
       }
     }
   }
@@ -134,13 +175,14 @@ class GachaRoutes(
     path("verify") {
       post {
         entity(as[VerifyEmailRequest]) { request =>
-          onSuccess(userService.verifyEmail(request.email, request.code)) { user =>
-            complete(StatusCodes.Created, UserResponse(
-              id = user.id,
-              username = user.username,
-              email = user.email,
-              role = user.role.toString,
-              currency = user.currency
+          onSuccess(userService.verifyEmail(request.email, request.code)) { case (user, token) =>
+            complete(StatusCodes.Created, Json.obj(
+              "id" -> Json.fromLong(user.id),
+              "username" -> Json.fromString(user.username),
+              "email" -> Json.fromString(user.email),
+              "role" -> Json.fromString(user.role.toString),
+              "currency" -> Json.fromLong(user.currency),
+              "token" -> Json.fromString(token)
             ))
           }
         }
@@ -168,13 +210,14 @@ class GachaRoutes(
     path("login") {
       post {
         entity(as[LoginRequest]) { request =>
-          onSuccess(userService.login(request.username, request.password)) { user =>
-            complete(StatusCodes.OK, UserResponse(
-              id = user.id,
-              username = user.username,
-              email = user.email,
-              role = user.role.toString,
-              currency = user.currency
+          onSuccess(userService.login(request.username, request.password)) { case (user, token) =>
+            complete(StatusCodes.OK, Json.obj(
+              "id" -> Json.fromLong(user.id),
+              "username" -> Json.fromString(user.username),
+              "email" -> Json.fromString(user.email),
+              "role" -> Json.fromString(user.role.toString),
+              "currency" -> Json.fromLong(user.currency),
+              "token" -> Json.fromString(token)
             ))
           }
         }
@@ -189,7 +232,10 @@ class GachaRoutes(
             username = user.username,
             email = user.email,
             role = user.role.toString,
-            currency = user.currency
+            currency = user.currency,
+            level = user.level,
+            xp = user.xp,
+            nextLevelXp = user.level * 1000L
           ))
           case None => complete(StatusCodes.NotFound, 
             ErrorResponse("not_found", s"User $userId not found"))
@@ -199,14 +245,13 @@ class GachaRoutes(
     // POST /api/users/{id}/currency/add - добавить валюту (ADMIN ONLY)
     path(LongNumber / "currency" / "add") { userId =>
       post {
-        entity(as[AddCurrencyRequest]) { request =>
-          onSuccess(userService.getUser(userId)) {
-            case Some(user) if user.role == UserRole.ADMIN =>
+        authenticated { admin =>
+          authorize(admin.role == UserRole.ADMIN) {
+            entity(as[AddCurrencyRequest]) { request =>
               onSuccess(userService.addCurrency(userId, request.amount)) { newBalance =>
                 complete(Json.obj("currency" -> Json.fromLong(newBalance)))
               }
-            case Some(_) => complete(StatusCodes.Forbidden, ErrorResponse("forbidden", "Only admins can add currency manually"))
-            case None => complete(StatusCodes.NotFound, ErrorResponse("not_found", "User not found"))
+            }
           }
         }
       }
@@ -220,20 +265,93 @@ class GachaRoutes(
     // POST /api/games/flappy/reward - награда за Flappy Bird
     path("flappy" / "reward") {
       post {
-        entity(as[GameRewardRequest]) { request =>
-          // Простая логика: 1 очко = 10 алмазов
-          // В реальном приложении нужно валидировать, что это не чит
-          val reward = request.score * 10
-          // Получаем ID пользователя из заголовка (в реальном app из токена)
-          headerValueByName("X-User-Id") { userIdStr =>
-            val userId = userIdStr.toLong
-            onSuccess(userService.addCurrency(userId, reward)) { newBalance =>
-              complete(Json.obj(
-                "reward" -> Json.fromInt(reward),
-                "currency" -> Json.fromLong(newBalance)
-              ))
+        authenticatedId { userId =>
+          entity(as[GameRewardRequest]) { request =>
+            // FIX: Security check to prevent cheating
+            val maxScore = 50 
+            val safeScore = Math.min(Math.max(0, request.score), maxScore)
+            
+            // Dynamic Cooldown: ~1.5 seconds per point required + base buffer
+            // If you claim 50 points, you must have played for at least 75 seconds since last claim
+            val requiredTime = Math.max(10, (safeScore * 1.5).toInt)
+
+            if (!userService.checkAndSetGameCooldown(userId, "flappy", requiredTime)) {
+              complete(StatusCodes.TooManyRequests, ErrorResponse("rate_limit", s"You are playing too fast! Wait ${requiredTime}s between games."))
+            } else {
+              val currencyReward = safeScore * 10
+              val xpReward = safeScore * 5
+              
+              val resultFuture = for {
+                _ <- userService.addCurrency(userId, currencyReward)
+                (newLevel, newXp, leveledUp) <- userService.addXp(userId, xpReward)
+                _ <- userService.submitScore(userId, "flappy", safeScore)
+                updatedUser <- userService.getUser(userId)
+              } yield (updatedUser, leveledUp)
+              
+              onSuccess(resultFuture) { case (updatedUserOpt, leveledUp) =>
+                // We need to fetch currency if user not found (should not happen due to auth)
+                // But updatedUserOpt is Option[User]
+                val currentCurrency = updatedUserOpt.map(_.currency).getOrElse(0L) // Fallback 0 is safe-ish here as user must exist
+                
+                complete(Json.obj(
+                  "reward" -> Json.fromInt(currencyReward),
+                  "xp" -> Json.fromLong(xpReward),
+                  "currency" -> Json.fromLong(currentCurrency),
+                  "leveledUp" -> Json.fromBoolean(leveledUp),
+                  "note" -> Json.fromString(if (request.score > maxScore) "Score capped for security" else "OK")
+                ))
+              }
             }
           }
+        }
+      }
+    } ~
+    // POST /api/games/snake/reward - награда за Snake
+    path("snake" / "reward") {
+      post {
+        authenticatedId { userId =>
+          entity(as[GameRewardRequest]) { request =>
+            // FIX: Security check
+            val maxScore = 100
+            val safeScore = Math.min(Math.max(0, request.score), maxScore)
+            
+            // Dynamic Cooldown: ~2.0 seconds per point required (Snake is slower)
+            val requiredTime = Math.max(15, (safeScore * 2.0).toInt)
+
+            if (!userService.checkAndSetGameCooldown(userId, "snake", requiredTime)) {
+              complete(StatusCodes.TooManyRequests, ErrorResponse("rate_limit", s"You are playing too fast! Wait ${requiredTime}s between games."))
+            } else {
+              val currencyReward = safeScore * 5
+              val xpReward = safeScore * 10
+              
+              val resultFuture = for {
+                _ <- userService.addCurrency(userId, currencyReward)
+                (newLevel, newXp, leveledUp) <- userService.addXp(userId, xpReward)
+                _ <- userService.submitScore(userId, "snake", safeScore)
+                updatedUser <- userService.getUser(userId)
+              } yield (updatedUser, leveledUp)
+              
+              onSuccess(resultFuture) { case (updatedUserOpt, leveledUp) =>
+                val currentCurrency = updatedUserOpt.map(_.currency).getOrElse(0L)
+                
+                complete(Json.obj(
+                  "reward" -> Json.fromInt(currencyReward),
+                  "xp" -> Json.fromLong(xpReward),
+                  "currency" -> Json.fromLong(currentCurrency),
+                  "leveledUp" -> Json.fromBoolean(leveledUp),
+                  "note" -> Json.fromString(if (request.score > maxScore) "Score capped for security" else "OK")
+                ))
+              }
+            }
+          }
+        }
+      }
+    } ~
+    // GET /api/games/leaderboard/{gameType}
+    path("leaderboard" / Segment) { gameType =>
+      get {
+        onSuccess(userService.getLeaderboard(gameType)) { leaderboard =>
+          complete(leaderboard)
         }
       }
     }
@@ -246,43 +364,41 @@ class GachaRoutes(
     // POST /api/gacha/pull - выполнить pull
     path("pull") {
       post {
-        entity(as[PullRequest]) { request =>
-          val pullFuture = for {
-            userOpt <- userService.getUser(request.userId)
-            user = userOpt.getOrElse(throw new Exception(s"User ${request.userId} not found"))
+        authenticated { user =>
+          entity(as[PullRequest]) { request =>
+            val userId = user.id
             
             // Проверка валюты
-            cost = gachaService.calculateCost(request.count)
-            _ = if (user.currency < cost) throw new Exception("Insufficient currency")
+            val cost = gachaService.calculateCost(request.count)
             
-            // Получение текущего pity счетчика
-            currentPity <- userService.getCurrentPityCounter(request.userId)
-            
-            // Выполнение pulls
-            (items, newPity) = gachaService.performMultiplePulls(request.count, currentPity)
-            
-            // Обновление валюты
-            newCurrency = user.currency - cost
-            _ <- userService.updateUserCurrency(request.userId, newCurrency)
-            
-            // Создание результатов с проверкой новых предметов
-            results <- Future.sequence(items.map { item =>
+            val pullFuture = if (user.currency < cost) {
+              Future.failed(new Exception("Insufficient currency"))
+            } else {
               for {
-                isNew <- userService.addToCollection(request.userId, item.id)
-                _ <- userService.addPullHistory(
-                  request.userId, 
-                  item.id, 
-                  item.rarity, 
-                  request.bannerType, 
-                  newPity
+                // Получение текущего pity счетчика
+                currentPity <- userService.getCurrentPityCounter(userId)
+                
+                // Выполнение pulls (теперь возвращает список пар Item + Pity)
+                pulls = gachaService.performMultiplePulls(request.count, currentPity)
+                
+                // Начисление опыта за крутки (10 XP за каждую крутку)
+                xpReward = request.count * 10L
+
+                // Оптимизированная обработка транзакции
+                (results, newCurrency, finalPity, newLevel, newXp, leveledUp) <- userService.processGachaPull(
+                  userId,
+                  pulls,
+                  request.bannerType,
+                  cost,
+                  xpReward
                 )
-              } yield PullResult(item, isNew, newPity)
-            })
+                
+              } yield PullResponse(results, newCurrency, finalPity, newLevel, newXp, leveledUp)
+            }
             
-          } yield PullResponse(results, newCurrency, newPity)
-          
-          onSuccess(pullFuture) { response =>
-            complete(StatusCodes.OK, response)
+            onSuccess(pullFuture) { response =>
+              complete(StatusCodes.OK, response)
+            }
           }
         }
       }

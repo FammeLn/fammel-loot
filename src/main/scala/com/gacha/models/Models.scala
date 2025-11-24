@@ -68,6 +68,8 @@ case class User(
   passwordHash: String,
   role: UserRole.UserRole,
   currency: Long,
+  level: Int = 1,
+  xp: Long = 0,
   isVerified: Boolean = false,
   createdAt: LocalDateTime = LocalDateTime.now(),
   lastLogin: LocalDateTime = LocalDateTime.now()
@@ -112,6 +114,13 @@ case class PullResult(
   isNew: Boolean,
   pityCounter: Int,
   wasPityTrigger: Boolean = false
+)
+
+// Модель записи в таблице лидеров
+case class LeaderboardEntry(
+  username: String,
+  score: Int,
+  date: String
 )
 
 // Модель статистики пользователя
